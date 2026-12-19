@@ -6,7 +6,7 @@ AI-Based Personal Knowledge Management and Smart Search Assistant.
 
 - **Google OAuth Authentication**: Sign in with Google via Supabase Auth, protected routes, and responsive sidebar shell.
 - **Knowledge Library**: Add notes, save web links, and upload PDFs to a private per-user Supabase Storage bucket.
-- **Automated AI Ingestion (`/api/ingest`)**: Extracts text from notes, web pages, and PDFs (`pdf-parse`), chunks into ~800-character overlapping passages, generates 768-d embeddings (`gemini-embedding-001`), and auto-generates summaries and tags (`gemini-2.5-flash`).
+- **Automated AI Ingestion (`/api/ingest`)**: Extracts text from notes, web pages, and PDFs (`pdf-parse`), chunks into ~800-character overlapping passages, generates 768-d embeddings (`gemini-embedding-001`), and auto-generates summaries and tags (`gemini-3.5-flash-lite`).
 - **Smart Semantic Search (`/api/search`)**: Vector similarity search via `pgvector` HNSW index (`match_chunks`), grouped by document with highlighted snippets.
 - **Grounded AI Chat (`/api/chat`)**: RAG chat assistant that answers strictly from your saved knowledge base, cites clickable source documents, persists history in `chat_messages`, and includes per-user rate limiting.
 - **Document AI Actions (`/api/summarize`, `/api/related`)**: Short or detailed on-demand summaries, AI tag generation, and a Related Knowledge panel powered by document embeddings.

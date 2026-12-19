@@ -2,10 +2,21 @@
 
 AI-Based Personal Knowledge Management and Smart Search Assistant.
 
+## Features
+
+- **Google OAuth Authentication**: Sign in with Google via Supabase Auth, protected routes, and responsive sidebar shell.
+- **Knowledge Library**: Add notes, save web links, and upload PDFs to a private per-user Supabase Storage bucket.
+- **Automated AI Ingestion (`/api/ingest`)**: Extracts text from notes, web pages, and PDFs (`pdf-parse`), chunks into ~800-character overlapping passages, generates 768-d embeddings (`gemini-embedding-001`), and auto-generates summaries and tags (`gemini-2.5-flash`).
+- **Smart Semantic Search (`/api/search`)**: Vector similarity search via `pgvector` HNSW index (`match_chunks`), grouped by document with highlighted snippets.
+- **Grounded AI Chat (`/api/chat`)**: RAG chat assistant that answers strictly from your saved knowledge base, cites clickable source documents, persists history in `chat_messages`, and includes per-user rate limiting.
+- **Document AI Actions (`/api/summarize`, `/api/related`)**: Short or detailed on-demand summaries, AI tag generation, and a Related Knowledge panel powered by document embeddings.
+- **Dashboard**: Type counts (notes, links, PDFs), recent documents & chats, quick actions, and quick semantic search.
+
 ## Tech Stack
 
 - **Frontend:** React + Vite (JavaScript), Tailwind CSS, React Router, Lucide Icons, Supabase JS Client
 - **Backend:** Vercel Serverless Functions (`/api`, Node.js)
+- **Database & Storage:** Supabase (Postgres + `pgvector` + Row Level Security + Private Storage)
 - **AI:** Google Gemini API (`@google/genai`)
 
 ## Project Structure
@@ -13,20 +24,25 @@ AI-Based Personal Knowledge Management and Smart Search Assistant.
 ```text
 knowsphere-ai/
 ├── api/                  # Vercel serverless functions (Node.js)
-│   └── health.js         # Health check endpoint (/api/health)
+│   ├── _auth.js          # Shared server clients & JWT / UUID helpers
+│   ├── chat.js           # Grounded RAG chat + rate limiting
+│   ├── health.js         # Health check endpoint (/api/health)
+│   ├── ingest.js         # Text extraction, chunking, embeddings & summary
+│   ├── related.js        # Related documents via chunk centroid similarity
+│   ├── search.js         # Semantic vector search
+│   └── summarize.js      # Short/detailed summary & tag generation
 ├── scripts/              # Local dev helpers for running /api with Vite
+├── supabase/
+│   └── schema.sql        # Tables, pgvector HNSW index, RLS, storage bucket
 ├── src/
-│   ├── components/       # Reusable UI components
-│   ├── context/          # React context providers
-│   ├── hooks/            # Custom React hooks
-│   ├── lib/              # Client utilities (e.g., Supabase client)
-│   ├── pages/            # Route-level page components
-│   ├── App.jsx
-│   ├── index.css
-│   └── main.jsx
+│   ├── components/       # Layout, ErrorBoundary, modals, cards, snippets
+│   ├── context/          # AuthContext, ToastContext
+│   ├── hooks/            # useAuth, useChat, useDocuments, useSearch, useToast
+│   ├── lib/              # Supabase client & document metadata helpers
+│   └── pages/            # Dashboard, Library, Chat, Search, Login, NotFound
 ├── .env.example          # Committed environment variable template
 ├── .env.local            # Local secrets (git-ignored)
-└── vercel.json           # Vercel routing configuration
+└── vercel.json           # Vercel SPA & API routing configuration
 ```
 
 ## Setup Steps
@@ -37,7 +53,13 @@ knowsphere-ai/
    npm install
    ```
 
-2. **Configure environment variables**
+2. **Set up Supabase**
+
+   - Create a Supabase project.
+   - Open **SQL Editor → New query** and run `supabase/schema.sql` (enables `pgvector`, creates `documents`, `chunks`, `chat_messages`, `match_chunks`, RLS policies, and the private `documents` storage bucket).
+   - Enable **Google** under **Authentication → Providers** and add `http://localhost:5173/dashboard` to **Authentication → URL Configuration → Redirect URLs**.
+
+3. **Configure environment variables**
 
    Copy `.env.example` to `.env.local` and fill in your credentials:
 
@@ -45,30 +67,34 @@ knowsphere-ai/
    cp .env.example .env.local
    ```
 
-   - `VITE_SUPABASE_URL` — Public Supabase project URL (safe for frontend)
-   - `VITE_SUPABASE_ANON_KEY` — Public Supabase anon key (safe for frontend)
-   - `SUPABASE_SERVICE_ROLE_KEY` — **Server-only** Supabase service role key (only use in `/api`)
-   - `GEMINI_API_KEY` — **Server-only** Google Gemini API key (only use in `/api`)
+   - `VITE_SUPABASE_URL` — Public Supabase project URL (frontend + `/api`)
+   - `VITE_SUPABASE_ANON_KEY` — Public Supabase anon key (frontend only)
+   - `SUPABASE_SERVICE_ROLE_KEY` — **Server-only** Supabase service role key (only used in `/api`)
+   - `GEMINI_API_KEY` — **Server-only** Google Gemini API key (only used in `/api`)
 
-3. **Run locally (Frontend + `/api` functions together)**
+4. **Run locally (Frontend + `/api` functions together)**
 
    ```bash
    npm run dev
    ```
 
-   This starts:
-   - Vite dev server at `http://localhost:5173`
-   - Local `/api` server at `http://localhost:3001` (proxied from `/api/*` by Vite, with `.env.local` loaded)
+   Starts Vite at `http://localhost:5173` and the local `/api` server at `http://localhost:3001` (proxied from `/api/*`). Alternatively, if linked to Vercel (`vercel link`), run `vercel dev`.
 
-   Alternatively, if you have linked the project to Vercel (`vercel link`), you can run:
-
-   ```bash
-   vercel dev
-   ```
-
-4. **Build & Lint**
+5. **Build & Lint**
 
    ```bash
    npm run build
    npm run lint
    ```
+
+## Deploying to Vercel
+
+1. Push your repository to GitHub/GitLab/Bitbucket and import it in the Vercel Dashboard (framework preset: **Vite**).
+2. Add all four environment variables in **Project Settings → Environment Variables**:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+   - `SUPABASE_SERVICE_ROLE_KEY`
+   - `GEMINI_API_KEY`
+3. Deploy and copy your production URL (e.g. `https://your-app.vercel.app`).
+4. In Supabase **Authentication → URL Configuration**, set Site URL / add `https://your-app.vercel.app/**` (and `https://your-app.vercel.app/dashboard`) to **Redirect URLs**.
+5. In Google Cloud Console (**APIs & Services → Credentials → OAuth 2.0 Client ID**), ensure your Supabase callback URL (`https://<project-ref>.supabase.co/auth/v1/callback`) is in **Authorized redirect URIs** and your Vercel domain is in **Authorized JavaScript origins**.

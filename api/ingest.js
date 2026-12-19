@@ -1,4 +1,3 @@
-import { PDFParse } from 'pdf-parse'
 import { authenticateRequest, getServerClients, isValidUuid } from './_auth.js'
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024 // 2 MB
@@ -69,14 +68,13 @@ async function extractTextForDocument(doc, supabaseAdmin) {
       throw new Error('PDF exceeds the 20 MB processing limit.')
     }
 
-    const buffer = Buffer.from(await blob.arrayBuffer())
-    const parser = new PDFParse({ data: buffer })
-    try {
-      const parsed = await parser.getText()
-      return (parsed?.text || '').replace(/\s+/g, ' ').trim()
-    } finally {
-      await parser.destroy().catch(() => {})
-    }
+    const { extractText } = await import('unpdf')
+    const data = new Uint8Array(await blob.arrayBuffer())
+    const parsed = await extractText(data, { mergePages: true })
+    const rawText = Array.isArray(parsed?.text)
+      ? parsed.text.join(' ')
+      : parsed?.text || ''
+    return rawText.replace(/\s+/g, ' ').trim()
   }
 
   throw new Error(`Unsupported document type: ${doc.type}`)

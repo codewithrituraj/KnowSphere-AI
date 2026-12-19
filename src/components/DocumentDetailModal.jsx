@@ -459,16 +459,19 @@ export default function DocumentDetailModal({
               </button>
             )}
 
-            {document.status === 'failed' && onRetryIngest && (
-              <button
-                type="button"
-                onClick={() => onRetryIngest(document)}
-                className="inline-flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-sm font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
-              >
-                <RefreshCw className="h-4 w-4" />
-                <span>Retry</span>
-              </button>
-            )}
+            {(document.status === 'failed' || document.status === 'pending') &&
+              onRetryIngest && (
+                <button
+                  type="button"
+                  onClick={() => onRetryIngest(document)}
+                  className="inline-flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-sm font-medium text-amber-300 hover:bg-amber-500/20 transition-colors"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  <span>
+                    {document.status === 'pending' ? 'Reprocess' : 'Retry'}
+                  </span>
+                </button>
+              )}
           </div>
 
           <button

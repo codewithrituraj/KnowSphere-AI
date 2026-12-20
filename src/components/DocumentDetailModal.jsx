@@ -92,10 +92,18 @@ export default function DocumentDetailModal({
 
   async function handleOpenPdf() {
     setOpeningPdf(true)
+    const pdfWindow = window.open('', '_blank')
+    if (!pdfWindow) {
+      setOpeningPdf(false)
+      toast.error('Your browser blocked the PDF window. Please allow pop-ups and try again.')
+      return
+    }
+    pdfWindow.document.title = `Opening ${document.title}…`
     try {
       const url = await onGetPdfUrl(document.file_path)
-      window.open(url, '_blank', 'noopener,noreferrer')
+      pdfWindow.location.href = url
     } catch (err) {
+      pdfWindow.close()
       toast.error(err.message || 'Failed to open PDF.')
     } finally {
       setOpeningPdf(false)

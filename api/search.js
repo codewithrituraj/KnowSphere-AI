@@ -4,9 +4,10 @@ const VECTOR_MATCH_COUNT = 25
 const MAX_RESULTS = 10
 
 // Minimum cosine similarity required when there are no keyword matches (pure semantic match)
-const PURE_SEMANTIC_THRESHOLD = 0.65
-// Minimum cosine similarity when only partial keywords match
-const PARTIAL_KEYWORD_SEMANTIC_THRESHOLD = 0.62
+const PURE_SEMANTIC_THRESHOLD = 0.78
+// Partial keyword matches need stronger semantic support to avoid broad,
+// loosely related documents appearing for precise multi-word queries.
+const PARTIAL_KEYWORD_SEMANTIC_THRESHOLD = 0.7
 
 const STOP_WORDS = new Set([
   'a',
@@ -48,19 +49,37 @@ function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+function pluralForms(term) {
+  if (term.endsWith('y') && term.length > 2) {
+    return [term, `${term.slice(0, -1)}ies`]
+  }
+  if (term.endsWith('s')) return [term]
+  return [term, `${term}s`]
+}
+
+function termRegex(term) {
+  return new RegExp(`\\b(?:${pluralForms(term).map(escapeRegExp).join('|')})\\b`, 'i')
+}
+
 function countMatchedTerms(text, terms) {
   if (!text || terms.length === 0) return 0
   let count = 0
   for (const term of terms) {
-    const regex = new RegExp(`\\b${escapeRegExp(term)}\\b`, 'i')
-    if (regex.test(text)) count += 1
+    if (termRegex(term).test(text)) count += 1
   }
   return count
 }
 
 function hasExactPhrase(text, phrase) {
   if (!text || !phrase) return false
-  const regex = new RegExp(`\\b${escapeRegExp(phrase)}\\b`, 'i')
+  const words = phrase.split(/\\s+/).filter(Boolean)
+  const pattern = words
+    .map((word, index) => {
+      const forms = pluralForms(word).map(escapeRegExp).join('|')
+      return index === words.length - 1 ? `(?:${forms})` : `(?:${forms})`
+    })
+    .join('\\s+')
+  const regex = new RegExp(`\\b${pattern}\\b`, 'i')
   return regex.test(text)
 }
 
@@ -256,10 +275,19 @@ export async function performHybridSearch({ supabaseAdmin, ai, userId, query }) 
     const exactPhrase = chunkHasPhrase || metaPhraseMatch
     const vectorSim = entry.bestVectorSim
 
+    const isMultiTermQuery = terms.length > 1
+    const hasStrongKeywordMatch =
+      keywordCoverage >= (isMultiTermQuery ? 0.75 : 1) &&
+      vectorSim >= 0.5
+    const hasPartialKeywordMatch =
+      !isMultiTermQuery &&
+      totalTermHits > 0 &&
+      vectorSim >= PARTIAL_KEYWORD_SEMANTIC_THRESHOLD
+
     const isRelevant =
       exactPhrase ||
-      (keywordCoverage >= 0.6 && vectorSim >= 0.45) ||
-      (totalTermHits > 0 && vectorSim >= PARTIAL_KEYWORD_SEMANTIC_THRESHOLD) ||
+      hasStrongKeywordMatch ||
+      hasPartialKeywordMatch ||
       (totalTermHits === 0 && vectorSim >= PURE_SEMANTIC_THRESHOLD)
 
     if (!isRelevant) continue

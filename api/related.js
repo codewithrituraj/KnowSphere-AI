@@ -1,7 +1,9 @@
 import { authenticateRequest, getServerClients, isValidUuid } from './_auth.js'
 
 const MAX_RELATED_DOCS = 5
-const MIN_RELATED_SIMILARITY = 0.65
+// Related documents should be genuinely close; broad topic similarity (for
+// example, two programming PDFs) is not enough to show a relationship.
+const MIN_RELATED_SIMILARITY = 0.84
 
 function parseEmbedding(raw) {
   if (Array.isArray(raw)) return raw

@@ -75,6 +75,104 @@ export function AuthProvider({ children }) {
     }
   }
 
+  async function signInWithEmail(email, password) {
+    if (!supabase) {
+      setError('Supabase is not configured.')
+      return false
+    }
+    setError(null)
+    setActionLoading(true)
+    try {
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      })
+      if (signInError) {
+        setError(signInError.message)
+        return false
+      }
+      return true
+    } catch (err) {
+      setError(err.message || 'Failed to sign in.')
+      return false
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  async function signUpWithEmail(email, password) {
+    if (!supabase) {
+      setError('Supabase is not configured.')
+      return null
+    }
+    setError(null)
+    setActionLoading(true)
+    try {
+      const { data, error: signUpError } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { emailRedirectTo: `${window.location.origin}/dashboard` },
+      })
+      if (signUpError) {
+        setError(signUpError.message)
+        return null
+      }
+      return data
+    } catch (err) {
+      setError(err.message || 'Failed to create your account.')
+      return null
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  async function sendPasswordReset(email) {
+    if (!supabase) {
+      setError('Supabase is not configured.')
+      return false
+    }
+    setError(null)
+    setActionLoading(true)
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+        email.trim(),
+        { redirectTo: `${window.location.origin}/login?mode=reset` },
+      )
+      if (resetError) {
+        setError(resetError.message)
+        return false
+      }
+      return true
+    } catch (err) {
+      setError(err.message || 'Failed to send the password reset email.')
+      return false
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  async function updatePassword(password) {
+    if (!supabase) {
+      setError('Supabase is not configured.')
+      return false
+    }
+    setError(null)
+    setActionLoading(true)
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password })
+      if (updateError) {
+        setError(updateError.message)
+        return false
+      }
+      return true
+    } catch (err) {
+      setError(err.message || 'Failed to update your password.')
+      return false
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
   async function signOut() {
     if (!supabase) return
     setError(null)
@@ -104,6 +202,10 @@ export function AuthProvider({ children }) {
         actionLoading,
         error,
         signInWithGoogle,
+        signInWithEmail,
+        signUpWithEmail,
+        sendPasswordReset,
+        updatePassword,
         signOut,
         clearError,
       }}

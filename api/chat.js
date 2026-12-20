@@ -104,6 +104,7 @@ const SYSTEM_INSTRUCTION = [
   'Answer the user ONLY using the provided context from their personal knowledge base.',
   'If relevant context is provided, answer from it even when it does not give a formal definition; summarize what the notes actually say and clearly mention when a formal definition is not present.',
   'Only state that the answer is not in the saved knowledge base when the provided context is empty or genuinely unrelated to the question.',
+  'Do not mention internal labels such as Source 1, Source 2, or source numbers. Refer to the document title when a source name is useful.',
   'Do not invent facts or rely on outside knowledge.',
   'Be concise, clear, and helpful. When referencing information, mention the relevant source title when helpful.',
 ].join(' ')
@@ -260,10 +261,19 @@ export async function handleChatTurn({
     })
     .filter(Boolean)
 
-  const contextBlocks = relevantChunks.map((chunk, index) => {
-    const doc = docsById.get(chunk.document_id)
+  const chunksByDocument = new Map()
+  for (const chunk of relevantChunks) {
+    const group = chunksByDocument.get(chunk.document_id) || []
+    group.push(chunk)
+    chunksByDocument.set(chunk.document_id, group)
+  }
+
+  const contextBlocks = Array.from(chunksByDocument.entries()).map(([documentId, docChunks]) => {
+    const doc = docsById.get(documentId)
     const summary = doc.summary ? `\nDocument summary: ${doc.summary}` : ''
-    return `[Source ${index + 1}: "${doc.title}" (${doc.type})]${summary}\n${chunk.content}`
+    return `[Document: "${doc.title}" (${doc.type})]${summary}\n${docChunks
+      .map((chunk) => chunk.content)
+      .join('\n\n')}`
   })
 
   const sourceMap = new Map()

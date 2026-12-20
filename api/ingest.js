@@ -6,6 +6,47 @@ const MAX_TEXT_CHARS = 120_000
 const CHUNK_SIZE = 800
 const CHUNK_OVERLAP = 150
 const EMBED_BATCH_SIZE = 20
+const UPSTREAM_ATTEMPTS = 3
+const MAX_RETRY_DELAY_MS = 4_000
+
+function retryAfterMs(value) {
+  if (!value) return 0
+  const seconds = Number(value)
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1_000)
+  const date = Date.parse(value)
+  return Number.isNaN(date) ? 0 : Math.max(0, date - Date.now())
+}
+
+function isRateLimited(error) {
+  return error?.status === 429 || error?.statusCode === 429 || /\b429\b|rate limit/i.test(error?.message || '')
+}
+
+async function withRetry(operation) {
+  let lastError
+  for (let attempt = 0; attempt < UPSTREAM_ATTEMPTS; attempt += 1) {
+    try {
+      return await operation()
+    } catch (error) {
+      lastError = error
+      if (!isRateLimited(error) || attempt === UPSTREAM_ATTEMPTS - 1) throw error
+      const delay = Math.min(
+        retryAfterMs(error.retryAfter) || 500 * 2 ** attempt,
+        MAX_RETRY_DELAY_MS,
+      )
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+  throw lastError
+}
+
+class UpstreamRateLimitError extends Error {
+  constructor(message, retryAfter) {
+    super(message)
+    this.name = 'UpstreamRateLimitError'
+    this.status = 429
+    this.retryAfter = retryAfter
+  }
+}
 
 function htmlToReadableText(html) {
   return html
@@ -35,20 +76,50 @@ async function extractTextForDocument(doc, supabaseAdmin) {
     if (!doc.source_url) {
       throw new Error('Link document is missing source_url.')
     }
-    const response = await fetch(doc.source_url, {
-      signal: AbortSignal.timeout(15_000),
-      headers: {
-        'User-Agent': 'KnowSphereAI/1.0 (+https://knowsphere.ai)',
-        Accept: 'text/html, text/plain, application/xhtml+xml',
-      },
+    const response = await withRetry(async () => {
+      const result = await fetch(doc.source_url, {
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          // Some academic sites rate-limit generic server-side clients. These
+          // headers also let us correctly negotiate direct PDF links.
+          'User-Agent': 'Mozilla/5.0 (compatible; KnowSphereAI/1.0; +https://knowsphere.ai)',
+          Accept: 'text/html, text/plain, application/xhtml+xml, application/pdf;q=0.9, */*;q=0.1',
+        },
+      })
+      if (result.status === 429) {
+        throw new UpstreamRateLimitError(
+          'The linked site is temporarily rate limiting requests. Please retry in a moment.',
+          result.headers.get('retry-after'),
+        )
+      }
+      if (result.status >= 500 && result.status <= 599) {
+        const error = new Error(`Failed to fetch URL (HTTP ${result.status}).`)
+        error.status = result.status
+        throw error
+      }
+      if (!result.ok) {
+        throw new Error(`Failed to fetch URL (HTTP ${result.status}).`)
+      }
+      return result
     })
-    if (!response.ok) {
-      throw new Error(`Failed to fetch URL (HTTP ${response.status}).`)
-    }
+
+    const contentType = response.headers.get('content-type') || ''
+    const isPdf = contentType.includes('application/pdf') || /.pdf(?:$|[?#])/i.test(doc.source_url)
+    const maxBytes = isPdf ? MAX_PDF_BYTES : MAX_HTML_BYTES
     const contentLength = Number(response.headers.get('content-length') || 0)
-    if (contentLength > MAX_HTML_BYTES) {
-      throw new Error('Linked page exceeds the 2 MB size limit.')
+    if (contentLength > maxBytes) {
+      throw new Error(`Linked ${isPdf ? 'PDF' : 'page'} exceeds the ${isPdf ? '20 MB' : '2 MB'} size limit.`)
     }
+
+    if (isPdf) {
+      const { extractText } = await import('unpdf')
+      const data = new Uint8Array(await response.arrayBuffer())
+      const parsed = await extractText(data, { mergePages: true })
+      return (Array.isArray(parsed?.text) ? parsed.text.join(' ') : parsed?.text || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    }
+
     const rawHtml = (await response.text()).slice(0, MAX_HTML_BYTES)
     return htmlToReadableText(rawHtml)
   }
@@ -121,11 +192,11 @@ async function generateEmbeddings(ai, chunks) {
 
   for (let i = 0; i < chunks.length; i += EMBED_BATCH_SIZE) {
     const batch = chunks.slice(i, i + EMBED_BATCH_SIZE)
-    const response = await ai.models.embedContent({
+    const response = await withRetry(() => ai.models.embedContent({
       model: 'gemini-embedding-001',
       contents: batch,
       config: { outputDimensionality: 768 },
-    })
+    }))
 
     const batchVectors = (response.embeddings || []).map((item) => item.values)
     if (batchVectors.length !== batch.length) {
@@ -149,11 +220,11 @@ async function generateSummaryAndTags(ai, title, text) {
     excerpt,
   ].join('\n')
 
-  const response = await ai.models.generateContent({
+  const response = await withRetry(() => ai.models.generateContent({
     model: 'gemini-3.5-flash-lite',
     contents: prompt,
     config: { responseMimeType: 'application/json' },
-  })
+  }))
 
   try {
     const parsed = JSON.parse(response.text || '{}')
@@ -271,7 +342,11 @@ export default async function handler(req, res) {
       .eq('id', doc.id)
       .eq('user_id', user.id)
 
-    return res.status(500).json({
+    const statusCode = Number(err.status) >= 400 && Number(err.status) < 600 ? Number(err.status) : 500
+    if (statusCode === 429 && err.retryAfter) {
+      res.setHeader('Retry-After', String(err.retryAfter))
+    }
+    return res.status(statusCode).json({
       error: err.message || 'Failed to ingest document.',
     })
   }

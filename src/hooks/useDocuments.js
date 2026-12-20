@@ -12,11 +12,11 @@ function parseTags(rawTags) {
     .filter(Boolean)
 }
 
-export function useDocuments() {
+export function useDocuments({ autoFetch = true } = {}) {
   const { user, session } = useAuth()
   const toast = useToast()
   const [documents, setDocuments] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(autoFetch)
   const [submitting, setSubmitting] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
   const [error, setError] = useState(null)
@@ -46,7 +46,7 @@ export function useDocuments() {
   }, [user])
 
   useEffect(() => {
-    if (!supabase || !user) return
+    if (!autoFetch || !supabase || !user) return
 
     let active = true
     supabase
@@ -73,7 +73,7 @@ export function useDocuments() {
     return () => {
       active = false
     }
-  }, [user])
+  }, [autoFetch, user])
 
   const ingestDocument = useCallback(
     async (doc) => {
@@ -107,6 +107,7 @@ export function useDocuments() {
           )
         }
         toast.success(`"${doc.title}" is ready.`)
+        return payload.document || null
       } catch (err) {
         setDocuments((prev) =>
           prev.map((item) =>
@@ -114,6 +115,7 @@ export function useDocuments() {
           ),
         )
         toast.error(err.message || `Failed to process "${doc.title}".`)
+        return null
       }
     },
     [session?.access_token, toast],

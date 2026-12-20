@@ -25,7 +25,9 @@ export default function Chat() {
     sendMessage,
     newChat,
   } = useChat()
-  const { deleteDocument, deletingId, getPdfUrl } = useDocuments()
+  const { deleteDocument, deletingId, getPdfUrl, ingestDocument } = useDocuments({
+    autoFetch: false,
+  })
   const toast = useToast()
 
   const [input, setInput] = useState('')
@@ -262,6 +264,10 @@ export default function Chat() {
           onClose={() => setSelectedDoc(null)}
           onDelete={deleteDocument}
           onGetPdfUrl={getPdfUrl}
+          onRetryIngest={async (doc) => {
+            const updated = await ingestDocument(doc)
+            if (updated) setSelectedDoc(updated)
+          }}
           onDocumentUpdated={setSelectedDoc}
           onSelectDocument={setSelectedDoc}
         />

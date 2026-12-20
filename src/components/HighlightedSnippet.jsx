@@ -37,29 +37,31 @@ export default function HighlightedSnippet({ text, query }) {
     .map((t) => t.trim())
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t.toLowerCase()))
 
-  const candidates = Array.from(
-    new Set([
-      ...(normalizedQuery.length >= 2 ? [normalizedQuery] : []),
-      ...words,
-    ]),
-  ).sort((a, b) => b.length - a.length)
+  const patterns = []
+  if (normalizedQuery.includes(' ')) {
+    const flexiblePhrase = normalizedQuery
+      .split(/\s+/)
+      .map(escapeRegExp)
+      .join('[\\s.-]+')
+    patterns.push(flexiblePhrase)
+  }
 
-  if (candidates.length === 0) {
+  for (const word of Array.from(new Set(words)).sort((a, b) => b.length - a.length)) {
+    patterns.push(escapeRegExp(word))
+  }
+
+  if (patterns.length === 0) {
     return <p className="text-sm text-slate-300 leading-relaxed line-clamp-3">{text}</p>
   }
 
-  const pattern = new RegExp(
-    `(\\b(?:${candidates.map(escapeRegExp).join('|')})\\b)`,
-    'gi',
-  )
-  const parts = text.split(pattern)
+  const fullRegex = new RegExp(`(\\b(?:${patterns.join('|')})\\b)`, 'gi')
+  const matchCheckRegex = new RegExp(`^\\b(?:${patterns.join('|')})\\b$`, 'i')
+  const parts = text.split(fullRegex)
 
   return (
     <p className="text-sm text-slate-300 leading-relaxed line-clamp-3">
       {parts.map((part, index) => {
-        const isMatch = candidates.some(
-          (term) => term.toLowerCase() === part.toLowerCase(),
-        )
+        const isMatch = matchCheckRegex.test(part)
         return isMatch ? (
           <mark
             key={`${index}-${part}`}

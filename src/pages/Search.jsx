@@ -33,7 +33,9 @@ export default function Search() {
     removeDocumentFromResults,
   } = useSearch()
 
-  const { deleteDocument, deletingId, getPdfUrl } = useDocuments()
+  const { deleteDocument, deletingId, getPdfUrl, ingestDocument } = useDocuments({
+    autoFetch: false,
+  })
 
   useEffect(() => {
     if (initialQuery.trim() && !autoSearchedRef.current) {
@@ -231,6 +233,10 @@ export default function Search() {
           onClose={() => setSelectedDoc(null)}
           onDelete={handleDeleteFromSearch}
           onGetPdfUrl={getPdfUrl}
+          onRetryIngest={async (doc) => {
+            const updated = await ingestDocument(doc)
+            if (updated) setSelectedDoc(updated)
+          }}
           onDocumentUpdated={setSelectedDoc}
           onSelectDocument={setSelectedDoc}
         />

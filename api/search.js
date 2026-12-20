@@ -149,9 +149,13 @@ export async function performHybridSearch({ supabaseAdmin, ai, userId, query }) 
   if (rpcError) throw rpcError
 
   let keywordChunks = []
-  if (terms.length > 0) {
-    const orFilter = terms
-      .slice(0, 5)
+  const safeFilterTerms = terms
+    .map((t) => t.replace(/[,()%_\\]/g, '').trim())
+    .filter((t) => t.length >= 2)
+    .slice(0, 5)
+
+  if (safeFilterTerms.length > 0) {
+    const orFilter = safeFilterTerms
       .map((t) => `content.ilike.%${t}%`)
       .join(',')
 

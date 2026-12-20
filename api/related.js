@@ -1,6 +1,7 @@
 import { authenticateRequest, getServerClients, isValidUuid } from './_auth.js'
 
 const MAX_RELATED_DOCS = 5
+const MIN_RELATED_SIMILARITY = 0.65
 
 function parseEmbedding(raw) {
   if (Array.isArray(raw)) return raw
@@ -95,6 +96,7 @@ export default async function handler(req, res) {
     const byDoc = new Map()
     for (const chunk of matched || []) {
       if (chunk.document_id === documentId) continue
+      if (chunk.similarity < MIN_RELATED_SIMILARITY) continue
       const existing = byDoc.get(chunk.document_id)
       if (!existing || chunk.similarity > existing.similarity) {
         byDoc.set(chunk.document_id, {

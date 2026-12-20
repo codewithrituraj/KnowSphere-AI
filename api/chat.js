@@ -102,7 +102,8 @@ function checkRateLimit(userId) {
 const SYSTEM_INSTRUCTION = [
   'You are KnowSphere AI, a personal knowledge assistant.',
   'Answer the user ONLY using the provided context from their personal knowledge base.',
-  'If the provided context is empty or does not contain enough information to answer the question, clearly state that the answer is not in their saved knowledge base.',
+  'If relevant context is provided, answer from it even when it does not give a formal definition; summarize what the notes actually say and clearly mention when a formal definition is not present.',
+  'Only state that the answer is not in the saved knowledge base when the provided context is empty or genuinely unrelated to the question.',
   'Do not invent facts or rely on outside knowledge.',
   'Be concise, clear, and helpful. When referencing information, mention the relevant source title when helpful.',
 ].join(' ')
@@ -261,7 +262,8 @@ export async function handleChatTurn({
 
   const contextBlocks = relevantChunks.map((chunk, index) => {
     const doc = docsById.get(chunk.document_id)
-    return `[Source ${index + 1}: "${doc.title}" (${doc.type})]\n${chunk.content}`
+    const summary = doc.summary ? `\nDocument summary: ${doc.summary}` : ''
+    return `[Source ${index + 1}: "${doc.title}" (${doc.type})]${summary}\n${chunk.content}`
   })
 
   const sourceMap = new Map()
@@ -321,7 +323,8 @@ export async function handleChatTurn({
     response.text?.trim() ||
     "I couldn't find an answer to that in your saved knowledge base."
 
-  const finalSources = contextBlocks.length > 0 ? sources : []
+  const answerClaimsNoContext = /(?:not in your saved knowledge base|does not contain information to answer)/i.test(answer)
+  const finalSources = contextBlocks.length > 0 && !answerClaimsNoContext ? sources : []
 
   const { data: userMessage, error: userInsertError } = await supabaseAdmin
     .from('chat_messages')

@@ -1,4 +1,10 @@
-import { authenticateRequest, getServerClients, isValidUuid } from './_auth.js'
+import {
+  authenticateRequest,
+  formatProviderError,
+  getProviderErrorStatus,
+  getServerClients,
+  isValidUuid,
+} from './_auth.js'
 
 async function getDocumentText(supabaseAdmin, doc, userId) {
   if (doc.type === 'note' && doc.content?.trim()) {
@@ -158,8 +164,9 @@ export default async function handler(req, res) {
     })
   } catch (err) {
     console.error(`[summarize] Failed for document ${doc.id}:`, err)
-    return res.status(500).json({
-      error: err.message || 'Failed to process request.',
+    const statusCode = getProviderErrorStatus(err) || 500
+    return res.status(statusCode).json({
+      error: formatProviderError(err, 'Failed to process request.'),
     })
   }
 }

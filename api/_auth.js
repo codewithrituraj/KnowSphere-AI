@@ -46,3 +46,32 @@ const UUID_REGEX =
 export function isValidUuid(value) {
   return typeof value === 'string' && UUID_REGEX.test(value.trim())
 }
+
+function parseProviderError(error) {
+  if (!error?.message || typeof error.message !== 'string') return null
+  try {
+    const parsed = JSON.parse(error.message)
+    return parsed?.error || parsed
+  } catch {
+    return null
+  }
+}
+
+export function getProviderErrorStatus(error) {
+  const providerError = parseProviderError(error)
+  const status = error?.status || error?.statusCode || providerError?.code
+  const numericStatus = Number(status)
+  return Number.isInteger(numericStatus) ? numericStatus : 0
+}
+
+export function formatProviderError(error, fallback = 'The AI service could not complete the request.') {
+  const providerError = parseProviderError(error)
+  const message = providerError?.message || error?.message
+  const status = getProviderErrorStatus(error)
+
+  if (status === 429 || /\b429\b|quota|rate limit|resource exhausted/i.test(message || '')) {
+    return 'The AI service is temporarily rate-limited or out of quota. Check the Gemini API quota/key in Vercel, then try again.'
+  }
+
+  return message && !message.trim().startsWith('{') ? message : fallback
+}

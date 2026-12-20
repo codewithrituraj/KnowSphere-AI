@@ -1,4 +1,10 @@
-import { authenticateRequest, getServerClients, isValidUuid } from './_auth.js'
+import {
+  authenticateRequest,
+  formatProviderError,
+  getProviderErrorStatus,
+  getServerClients,
+  isValidUuid,
+} from './_auth.js'
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024 // 2 MB
 const MAX_PDF_BYTES = 20 * 1024 * 1024 // 20 MB
@@ -342,12 +348,12 @@ export default async function handler(req, res) {
       .eq('id', doc.id)
       .eq('user_id', user.id)
 
-    const statusCode = Number(err.status) >= 400 && Number(err.status) < 600 ? Number(err.status) : 500
+    const statusCode = getProviderErrorStatus(err) || (Number(err.status) >= 400 && Number(err.status) < 600 ? Number(err.status) : 500)
     if (statusCode === 429 && err.retryAfter) {
       res.setHeader('Retry-After', String(err.retryAfter))
     }
     return res.status(statusCode).json({
-      error: err.message || 'Failed to ingest document.',
+      error: formatProviderError(err, 'Failed to ingest document.'),
     })
   }
 }

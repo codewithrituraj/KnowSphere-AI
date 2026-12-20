@@ -53,6 +53,8 @@ export default function Chat() {
   const [editingTitle, setEditingTitle] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const bottomRef = useRef(null)
+  const inputRef = useRef(null)
+  const refocusInputRef = useRef(false)
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) || null,
@@ -63,11 +65,20 @@ export default function Chat() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, sending])
 
+  useEffect(() => {
+    if (sending || !refocusInputRef.current) return
+    refocusInputRef.current = false
+    // The textarea is disabled while the request is in flight. Focus it only
+    // after React re-enables it so the caret is restored reliably.
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, [sending])
+
   async function handleSend(e) {
     e?.preventDefault()
     if (!input.trim() || sending) return
     const text = input
     setInput('')
+    refocusInputRef.current = true
     const ok = await sendMessage(text)
     if (!ok) {
       setInput(text)
@@ -484,6 +495,7 @@ export default function Chat() {
           className="pt-3 border-t border-slate-800/80 flex items-end gap-3 shrink-0"
         >
           <textarea
+            ref={inputRef}
             rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}

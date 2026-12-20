@@ -8,7 +8,7 @@ AI-Based Personal Knowledge Management and Smart Search Assistant.
 - **Knowledge Library**: Add notes, save web links, and upload PDFs to a private per-user Supabase Storage bucket.
 - **Automated AI Ingestion (`/api/ingest`)**: Extracts text from notes, web pages, and PDFs (`pdf-parse`), chunks into ~800-character overlapping passages, generates 768-d embeddings (`gemini-embedding-001`), and auto-generates summaries and tags (`gemini-3.5-flash-lite`).
 - **Smart Semantic Search (`/api/search`)**: Vector similarity search via `pgvector` HNSW index (`match_chunks`), grouped by document with highlighted snippets.
-- **Grounded AI Chat (`/api/chat`)**: RAG chat assistant that answers strictly from your saved knowledge base, cites clickable source documents, persists history in `chat_messages`, and includes per-user rate limiting.
+- **Grounded AI Chat (`/api/chat`)**: RAG chat assistant with persistent multi-conversation history (`conversations` + `chat_messages`), auto-generated titles (max 6 words), last-8-message context window, clickable source documents (gracefully marking deleted sources), rename/delete, and per-user rate limiting.
 - **Document AI Actions (`/api/summarize`, `/api/related`)**: Short or detailed on-demand summaries, AI tag generation, and a Related Knowledge panel powered by document embeddings.
 - **Dashboard**: Type counts (notes, links, PDFs), recent documents & chats, quick actions, and quick semantic search.
 
@@ -33,11 +33,12 @@ knowsphere-ai/
 │   └── summarize.js      # Short/detailed summary & tag generation
 ├── scripts/              # Local dev helpers for running /api with Vite
 ├── supabase/
-│   └── schema.sql        # Tables, pgvector HNSW index, RLS, storage bucket
+│   ├── schema.sql        # Tables, pgvector HNSW index, RLS, storage bucket
+│   └── chat_history_migration.sql # Conversations table, indexes, and RLS
 ├── src/
 │   ├── components/       # Layout, ErrorBoundary, modals, cards, snippets
 │   ├── context/          # AuthContext, ToastContext
-│   ├── hooks/            # useAuth, useChat, useDocuments, useSearch, useToast
+│   ├── hooks/            # useAuth, useChat, useConversations, useDocuments, useSearch, useToast
 │   ├── lib/              # Supabase client & document metadata helpers
 │   └── pages/            # Dashboard, Library, Chat, Search, Login, NotFound
 ├── .env.example          # Committed environment variable template
@@ -57,6 +58,7 @@ knowsphere-ai/
 
    - Create a Supabase project.
    - Open **SQL Editor → New query** and run `supabase/schema.sql` (enables `pgvector`, creates `documents`, `chunks`, `chat_messages`, `match_chunks`, RLS policies, and the private `documents` storage bucket).
+   - Run `supabase/chat_history_migration.sql` in **SQL Editor → New query** to add the `conversations` table, `chat_messages.conversation_id`, indexes, and RLS policies.
    - Enable **Google** under **Authentication → Providers** and add `http://localhost:5173/dashboard` to **Authentication → URL Configuration → Redirect URLs**.
 
 3. **Configure environment variables**

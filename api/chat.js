@@ -1,7 +1,7 @@
-import { authenticateRequest, getServerClients } from './_auth.js'
+import { authenticateRequest, getServerClients, isValidUuid } from './_auth.js'
 
 const MATCH_COUNT = 8
-const MAX_HISTORY_MESSAGES = 10
+const MAX_HISTORY_MESSAGES = 8
 const MAX_QUESTION_CHARS = 4000
 const RATE_LIMIT_WINDOW_MS = 60_000
 const RATE_LIMIT_MAX_REQUESTS = 20
@@ -17,7 +17,10 @@ function checkRateLimit(userId) {
 
   if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
     const oldest = timestamps[0]
-    const retryAfterSec = Math.max(1, Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000))
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000),
+    )
     rateLimitStore.set(userId, timestamps)
     return { allowed: false, retryAfterSec }
   }
@@ -34,6 +37,245 @@ const SYSTEM_INSTRUCTION = [
   'Do not invent facts or rely on outside knowledge.',
   'Be concise, clear, and helpful. When referencing information, mention the relevant source title when helpful.',
 ].join(' ')
+
+async function generateConversationTitle(ai, question, answer) {
+  try {
+    const prompt = [
+      'Generate a concise conversation title (maximum 6 words, no quotes, no punctuation at the end) summarizing this exchange:',
+      `User: ${question.slice(0, 400)}`,
+      `Assistant: ${answer.slice(0, 400)}`,
+    ].join('\n')
+
+    const res = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: prompt,
+    })
+
+    const raw = (res.text || '')
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .replace(/[.!?]+$/g, '')
+      .trim()
+
+    const words = raw.split(/\s+/).filter(Boolean).slice(0, 6)
+    return words.length > 0 ? words.join(' ') : question.split(/\s+/).slice(0, 6).join(' ')
+  } catch {
+    return question.split(/\s+/).slice(0, 6).join(' ') || 'New chat'
+  }
+}
+
+export async function handleChatTurn({
+  supabaseAdmin,
+  ai,
+  userId,
+  question,
+  conversationId,
+}) {
+  let conversation
+
+  if (conversationId) {
+    const { data: existingConv, error: convError } = await supabaseAdmin
+      .from('conversations')
+      .select('*')
+      .eq('id', conversationId)
+      .eq('user_id', userId)
+      .single()
+
+    if (convError || !existingConv) {
+      const err = new Error('Conversation not found.')
+      err.statusCode = 404
+      throw err
+    }
+    conversation = existingConv
+  } else {
+    const { data: newConv, error: createError } = await supabaseAdmin
+      .from('conversations')
+      .insert({
+        user_id: userId,
+        title: 'New chat',
+      })
+      .select()
+      .single()
+
+    if (createError || !newConv) {
+      throw createError || new Error('Failed to create conversation.')
+    }
+    conversation = newConv
+  }
+
+  // Load only the last 8 messages of this conversation
+  const { data: lastMessagesDesc, error: historyError } = await supabaseAdmin
+    .from('chat_messages')
+    .select('role, content, created_at')
+    .eq('conversation_id', conversation.id)
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(MAX_HISTORY_MESSAGES)
+
+  if (historyError) throw historyError
+
+  const recentHistory = [...(lastMessagesDesc || [])].reverse()
+  const isFirstExchange = recentHistory.length === 0
+
+  const embedResponse = await ai.models.embedContent({
+    model: 'gemini-embedding-001',
+    contents: [question],
+    config: { outputDimensionality: 768 },
+  })
+
+  const queryEmbedding = embedResponse.embeddings?.[0]?.values
+  if (!queryEmbedding) {
+    throw new Error('Failed to generate embedding for the question.')
+  }
+
+  const { data: matchedChunks, error: rpcError } = await supabaseAdmin.rpc(
+    'match_chunks',
+    {
+      query_embedding: queryEmbedding,
+      match_count: MATCH_COUNT,
+      p_user_id: userId,
+    },
+  )
+
+  if (rpcError) throw rpcError
+
+  const chunks = matchedChunks || []
+  const docIds = Array.from(new Set(chunks.map((c) => c.document_id)))
+
+  let docsById = new Map()
+  if (docIds.length > 0) {
+    const { data: docs, error: docsError } = await supabaseAdmin
+      .from('documents')
+      .select('id, title, type')
+      .eq('user_id', userId)
+      .in('id', docIds)
+
+    if (docsError) throw docsError
+    docsById = new Map((docs || []).map((d) => [d.id, d]))
+  }
+
+  const contextBlocks = chunks
+    .map((chunk, index) => {
+      const doc = docsById.get(chunk.document_id)
+      if (!doc) return null
+      return `[Source ${index + 1}: "${doc.title}" (${doc.type})]\n${chunk.content}`
+    })
+    .filter(Boolean)
+
+  const sourceMap = new Map()
+  for (const chunk of chunks) {
+    const doc = docsById.get(chunk.document_id)
+    if (!doc) continue
+    const existing = sourceMap.get(doc.id)
+    if (!existing || chunk.similarity > existing.similarity) {
+      sourceMap.set(doc.id, {
+        id: doc.id,
+        title: doc.title,
+        type: doc.type,
+        similarity: chunk.similarity,
+      })
+    }
+  }
+
+  const sources = Array.from(sourceMap.values()).sort(
+    (a, b) => b.similarity - a.similarity,
+  )
+
+  const historyText =
+    recentHistory.length > 0
+      ? recentHistory
+          .map(
+            (m) =>
+              `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.trim()}`,
+          )
+          .join('\n')
+      : 'None'
+
+  const contextText =
+    contextBlocks.length > 0
+      ? contextBlocks.join('\n\n---\n\n')
+      : 'No matching documents were found in the user knowledge base.'
+
+  const prompt = [
+    '### Context from Knowledge Base',
+    contextText,
+    '',
+    '### Recent Chat History',
+    historyText,
+    '',
+    '### Current Question',
+    question,
+  ].join('\n')
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-3.5-flash-lite',
+    contents: prompt,
+    config: {
+      systemInstruction: SYSTEM_INSTRUCTION,
+    },
+  })
+
+  const answer =
+    response.text?.trim() ||
+    "I couldn't find an answer to that in your saved knowledge base."
+
+  const finalSources = contextBlocks.length > 0 ? sources : []
+
+  const { data: userMessage, error: userInsertError } = await supabaseAdmin
+    .from('chat_messages')
+    .insert({
+      conversation_id: conversation.id,
+      user_id: userId,
+      role: 'user',
+      content: question,
+      sources: [],
+    })
+    .select()
+    .single()
+
+  if (userInsertError) throw userInsertError
+
+  const { data: assistantMessage, error: assistantInsertError } = await supabaseAdmin
+    .from('chat_messages')
+    .insert({
+      conversation_id: conversation.id,
+      user_id: userId,
+      role: 'assistant',
+      content: answer,
+      sources: finalSources,
+    })
+    .select()
+    .single()
+
+  if (assistantInsertError) throw assistantInsertError
+
+  let nextTitle = conversation.title
+  if (isFirstExchange && conversation.title === 'New chat') {
+    nextTitle = await generateConversationTitle(ai, question, answer)
+  }
+
+  const { data: updatedConversation, error: updateConvError } = await supabaseAdmin
+    .from('conversations')
+    .update({
+      title: nextTitle,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', conversation.id)
+    .eq('user_id', userId)
+    .select()
+    .single()
+
+  if (updateConvError) throw updateConvError
+
+  return {
+    conversationId: conversation.id,
+    conversation: updatedConversation,
+    title: nextTitle,
+    answer,
+    sources: finalSources,
+    userMessage,
+    assistantMessage,
+  }
+}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -72,127 +314,24 @@ export default async function handler(req, res) {
     })
   }
 
-  const rawHistory = Array.isArray(req.body?.history) ? req.body.history : []
-  const recentHistory = rawHistory
-    .slice(-MAX_HISTORY_MESSAGES)
-    .filter(
-      (msg) =>
-        msg &&
-        (msg.role === 'user' || msg.role === 'assistant') &&
-        typeof msg.content === 'string' &&
-        msg.content.trim(),
-    )
+  const conversationId = req.body?.conversationId
+  if (conversationId !== undefined && conversationId !== null && !isValidUuid(conversationId)) {
+    return res.status(400).json({ error: 'A valid conversationId (UUID) is required.' })
+  }
 
   try {
-    const embedResponse = await ai.models.embedContent({
-      model: 'gemini-embedding-001',
-      contents: [question],
-      config: { outputDimensionality: 768 },
-    })
-
-    const queryEmbedding = embedResponse.embeddings?.[0]?.values
-    if (!queryEmbedding) {
-      throw new Error('Failed to generate embedding for the question.')
-    }
-
-    const { data: matchedChunks, error: rpcError } = await supabaseAdmin.rpc(
-      'match_chunks',
-      {
-        query_embedding: queryEmbedding,
-        match_count: MATCH_COUNT,
-        p_user_id: user.id,
-      },
-    )
-
-    if (rpcError) throw rpcError
-
-    const chunks = matchedChunks || []
-    const docIds = Array.from(new Set(chunks.map((c) => c.document_id)))
-
-    let docsById = new Map()
-    if (docIds.length > 0) {
-      const { data: docs, error: docsError } = await supabaseAdmin
-        .from('documents')
-        .select('id, title, type')
-        .eq('user_id', user.id)
-        .in('id', docIds)
-
-      if (docsError) throw docsError
-      docsById = new Map((docs || []).map((d) => [d.id, d]))
-    }
-
-    const contextBlocks = chunks
-      .map((chunk, index) => {
-        const doc = docsById.get(chunk.document_id)
-        if (!doc) return null
-        return `[Source ${index + 1}: "${doc.title}" (${doc.type})]\n${chunk.content}`
-      })
-      .filter(Boolean)
-
-    const sourceMap = new Map()
-    for (const chunk of chunks) {
-      const doc = docsById.get(chunk.document_id)
-      if (!doc) continue
-      const existing = sourceMap.get(doc.id)
-      if (!existing || chunk.similarity > existing.similarity) {
-        sourceMap.set(doc.id, {
-          id: doc.id,
-          title: doc.title,
-          type: doc.type,
-          similarity: chunk.similarity,
-        })
-      }
-    }
-
-    const sources = Array.from(sourceMap.values()).sort(
-      (a, b) => b.similarity - a.similarity,
-    )
-
-    const historyText =
-      recentHistory.length > 0
-        ? recentHistory
-            .map(
-              (m) =>
-                `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.trim()}`,
-            )
-            .join('\n')
-        : 'None'
-
-    const contextText =
-      contextBlocks.length > 0
-        ? contextBlocks.join('\n\n---\n\n')
-        : 'No matching documents were found in the user knowledge base.'
-
-    const prompt = [
-      '### Context from Knowledge Base',
-      contextText,
-      '',
-      '### Recent Chat History',
-      historyText,
-      '',
-      '### Current Question',
+    const result = await handleChatTurn({
+      supabaseAdmin,
+      ai,
+      userId: user.id,
       question,
-    ].join('\n')
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-      },
+      conversationId: conversationId || null,
     })
 
-    const answer =
-      response.text?.trim() ||
-      "I couldn't find an answer to that in your saved knowledge base."
-
-    return res.status(200).json({
-      answer,
-      sources: contextBlocks.length > 0 ? sources : [],
-    })
+    return res.status(200).json(result)
   } catch (err) {
     console.error('[chat] Failed:', err)
-    return res.status(500).json({
+    return res.status(err.statusCode || 500).json({
       error: err.message || 'Failed to generate chat response.',
     })
   }

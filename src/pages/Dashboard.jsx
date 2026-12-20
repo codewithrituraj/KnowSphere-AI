@@ -153,6 +153,14 @@ export default function Dashboard() {
         </button>
         <button
           type="button"
+          onClick={() => setAddModalTab('link')}
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800 transition-colors"
+        >
+          <Link2 className="h-4 w-4 text-sky-400" />
+          <span>Add link</span>
+        </button>
+        <button
+          type="button"
           onClick={() => navigate('/chat')}
           className="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800 transition-colors"
         >

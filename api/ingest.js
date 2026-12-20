@@ -74,7 +74,10 @@ async function extractTextForDocument(doc, supabaseAdmin) {
     const rawText = Array.isArray(parsed?.text)
       ? parsed.text.join(' ')
       : parsed?.text || ''
-    return rawText.replace(/\s+/g, ' ').trim()
+    return rawText
+      .replace(/©\s*Copyright[^.\n]*\.?(?:\s*All rights reserved\.?)?/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
   }
 
   throw new Error(`Unsupported document type: ${doc.type}`)

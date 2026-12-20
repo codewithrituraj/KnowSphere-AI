@@ -64,6 +64,64 @@ function hasExactPhrase(text, phrase) {
   return regex.test(text)
 }
 
+function buildCleanSnippet(rawText, phrase, terms, maxLength = 280) {
+  if (!rawText) return ''
+
+  const cleaned = rawText
+    .replace(/©\s*Copyright[^.\n]*\.?(?:\s*All rights reserved\.?)?/gi, ' ')
+    .replace(/\bAll rights reserved\.?/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (!cleaned) return ''
+
+  // Find the best anchor position (exact/hyphenated phrase first, then any query term)
+  let matchIndex = -1
+  if (phrase) {
+    const flexiblePhrase = phrase.split(/\s+/).map(escapeRegExp).join('[\\s.-]+')
+    const phraseMatch = new RegExp(`\\b${flexiblePhrase}\\b`, 'i').exec(cleaned)
+    if (phraseMatch) matchIndex = phraseMatch.index
+  }
+  if (matchIndex === -1 && terms.length > 0) {
+    for (const term of terms) {
+      const termMatch = new RegExp(`\\b${escapeRegExp(term)}\\b`, 'i').exec(cleaned)
+      if (termMatch && (matchIndex === -1 || termMatch.index < matchIndex)) {
+        matchIndex = termMatch.index
+      }
+    }
+  }
+
+  // If the cleaned text already fits, just ensure it doesn't start mid-word
+  if (cleaned.length <= maxLength && matchIndex <= 0) {
+    return cleaned
+  }
+
+  let start = 0
+  if (matchIndex > 60) {
+    start = Math.max(0, matchIndex - 60)
+    // Snap forward to the next space so we don't start mid-word
+    const nextSpace = cleaned.indexOf(' ', start)
+    if (nextSpace !== -1 && nextSpace < matchIndex) {
+      start = nextSpace + 1
+    }
+  } else if (cleaned.length > maxLength) {
+    // Even if match is near start, avoid mid-word fragment at index 0 if first word looks cut
+    start = 0
+  }
+
+  let end = Math.min(cleaned.length, start + maxLength)
+  if (end < cleaned.length) {
+    const lastSpace = cleaned.lastIndexOf(' ', end)
+    if (lastSpace > start + Math.floor(maxLength * 0.5)) {
+      end = lastSpace
+    }
+  }
+
+  const prefix = start > 0 ? '…' : ''
+  const suffix = end < cleaned.length ? '…' : ''
+  return `${prefix}${cleaned.slice(start, end).trim()}${suffix}`
+}
+
 export async function performHybridSearch({ supabaseAdmin, ai, userId, query }) {
   const terms = extractQueryTerms(query)
   const normalizedPhrase = query.toLowerCase().replace(/\s+/g, ' ').trim()
@@ -208,7 +266,7 @@ export async function performHybridSearch({ supabaseAdmin, ai, userId, query }) 
 
     scoredResults.push({
       document: doc,
-      snippet: bestChunk.content,
+      snippet: buildCleanSnippet(bestChunk.content, normalizedPhrase, terms),
       similarity: Number(hybridScore.toFixed(4)),
     })
   }

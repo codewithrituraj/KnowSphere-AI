@@ -14,6 +14,7 @@ import {
 import { useEffect, useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { useToast } from '../hooks/useToast'
+import RichText from './RichText'
 import { DOC_STATUS_META, DOC_TYPE_META, formatDocDate } from '../lib/documentMeta'
 
 export default function DocumentDetailModal({
@@ -301,9 +302,12 @@ export default function DocumentDetailModal({
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>AI Summary</span>
               </div>
-              <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
+              <RichText
+                as="p"
+                className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap"
+              >
                 {document.summary}
-              </p>
+              </RichText>
             </div>
           )}
 
@@ -322,9 +326,12 @@ export default function DocumentDetailModal({
           )}
 
           {document.type === 'note' && (
-            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+            <RichText
+              as="div"
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-sm text-slate-200 whitespace-pre-wrap leading-relaxed"
+            >
               {document.content || 'No content.'}
-            </div>
+            </RichText>
           )}
 
           {document.type === 'link' && (

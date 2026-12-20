@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import DocumentDetailModal from '../components/DocumentDetailModal'
+import RichText from '../components/RichText'
 import { useConversations } from '../hooks/useConversations'
 import { useDocuments } from '../hooks/useDocuments'
 import { useToast } from '../hooks/useToast'
@@ -390,7 +391,7 @@ export default function Chat() {
                             : 'bg-slate-900 border border-slate-800 text-slate-100 rounded-tl-sm'
                         }`}
                       >
-                        {msg.content}
+                        <RichText>{msg.content}</RichText>
                       </div>
 
                       {!isUser && sources.length > 0 && (

@@ -15,6 +15,7 @@ import {
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import AddDocumentModal from '../components/AddDocumentModal'
+import RichText from '../components/RichText'
 import DocumentDetailModal from '../components/DocumentDetailModal'
 import { useAuth } from '../hooks/useAuth'
 import { useChat } from '../hooks/useChat'
@@ -336,7 +337,7 @@ export default function Dashboard() {
                         </span>
                       </div>
                       <p className="mt-0.5 text-sm text-slate-200 line-clamp-1">
-                        {msg.content}
+                        <RichText>{msg.content}</RichText>
                       </p>
                     </div>
                   </button>

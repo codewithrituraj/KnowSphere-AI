@@ -1,3 +1,5 @@
+import RichText from './RichText'
+
 const STOP_WORDS = new Set([
   'a',
   'an',
@@ -51,10 +53,20 @@ export default function HighlightedSnippet({ text, query }) {
   }
 
   if (patterns.length === 0) {
-    return <p className="text-sm text-slate-300 leading-relaxed line-clamp-3">{text}</p>
+    return (
+      <RichText
+        as="p"
+        className="text-sm text-slate-300 leading-relaxed line-clamp-3 whitespace-pre-wrap"
+      >
+        {text}
+      </RichText>
+    )
   }
 
-  const fullRegex = new RegExp(`(\\b(?:${patterns.join('|')})\\b)`, 'gi')
+  const fullRegex = new RegExp(
+    `(\\*\\*[^*\\n]+?\\*\\*|\\b(?:${patterns.join('|')})\\b)`,
+    'gi',
+  )
   const matchCheckRegex = new RegExp(`^\\b(?:${patterns.join('|')})\\b$`, 'i')
   const parts = text.split(fullRegex)
 
@@ -70,7 +82,7 @@ export default function HighlightedSnippet({ text, query }) {
             {part}
           </mark>
         ) : (
-          <span key={`${index}-${part}`}>{part}</span>
+          <RichText key={`${index}-${part}`}>{part}</RichText>
         )
       })}
     </p>

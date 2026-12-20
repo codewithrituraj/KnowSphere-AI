@@ -238,18 +238,18 @@ export function useDocuments({ autoFetch = true } = {}) {
     }
   }
 
-  async function getPdfUrl(filePath) {
+  const getPdfUrl = useCallback(async (filePath) => {
     if (!supabase || !filePath) {
       throw new Error('PDF file path is missing.')
     }
 
     const { data, error: urlError } = await supabase.storage
       .from('documents')
-      .createSignedUrl(filePath, 60)
+      .createSignedUrl(filePath, 300)
 
     if (urlError) throw urlError
     return data.signedUrl
-  }
+  }, [])
 
   const updateDocumentInState = useCallback((updatedDoc) => {
     if (!updatedDoc?.id) return

@@ -32,6 +32,7 @@ export default function DocumentDetailModal({
 
   const [confirmDeleteDocId, setConfirmDeleteDocId] = useState(null)
   const [openingPdf, setOpeningPdf] = useState(false)
+  const [pdfUrl, setPdfUrl] = useState('')
   const [summaryLength, setSummaryLength] = useState('short')
   const [summarizing, setSummarizing] = useState(false)
   const [generatingTags, setGeneratingTags] = useState(false)
@@ -83,6 +84,23 @@ export default function DocumentDetailModal({
     }
   }, [document?.id, document?.status, session?.access_token])
 
+  useEffect(() => {
+    if (document?.type !== 'pdf' || !document.file_path) return
+
+    let active = true
+    onGetPdfUrl(document.file_path)
+      .then((url) => {
+        if (active) setPdfUrl(url)
+      })
+      .catch(() => {
+        // The button will retry and show the actionable error message.
+      })
+
+    return () => {
+      active = false
+    }
+  }, [document?.id, document?.file_path, document?.type, onGetPdfUrl])
+
   if (!document) return null
 
   const meta = DOC_TYPE_META[document.type] || DOC_TYPE_META.note
@@ -92,18 +110,11 @@ export default function DocumentDetailModal({
 
   async function handleOpenPdf() {
     setOpeningPdf(true)
-    const pdfWindow = window.open('', '_blank')
-    if (!pdfWindow) {
-      setOpeningPdf(false)
-      toast.error('Your browser blocked the PDF window. Please allow pop-ups and try again.')
-      return
-    }
-    pdfWindow.document.title = `Opening ${document.title}…`
     try {
-      const url = await onGetPdfUrl(document.file_path)
-      pdfWindow.location.href = url
+      const url = pdfUrl || (await onGetPdfUrl(document.file_path))
+      setPdfUrl(url)
+      window.location.assign(url)
     } catch (err) {
-      pdfWindow.close()
       toast.error(err.message || 'Failed to open PDF.')
     } finally {
       setOpeningPdf(false)
@@ -365,19 +376,27 @@ export default function DocumentDetailModal({
                   {document.file_path?.split('/').pop() || document.title}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleOpenPdf}
-                disabled={openingPdf}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-60 shrink-0 transition-colors"
-              >
-                {openingPdf ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
+              {pdfUrl ? (
+                <a
+                  href={pdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-400 shrink-0 transition-colors"
+                >
                   <FileDown className="h-4 w-4" />
-                )}
-                <span>{openingPdf ? 'Opening…' : 'Open PDF'}</span>
-              </button>
+                  <span>Open PDF</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleOpenPdf}
+                  disabled={openingPdf}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-60 shrink-0 transition-colors"
+                >
+                  {openingPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+                  <span>{openingPdf ? 'Opening…' : 'Open PDF'}</span>
+                </button>
+              )}
             </div>
           )}
 

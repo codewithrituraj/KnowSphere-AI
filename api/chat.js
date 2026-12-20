@@ -1,12 +1,81 @@
 import { authenticateRequest, getServerClients, isValidUuid } from './_auth.js'
 
-const MATCH_COUNT = 8
+const MATCH_COUNT = 12
+const PURE_SEMANTIC_THRESHOLD = 0.8
+const KEYWORD_SEMANTIC_THRESHOLD = 0.68
 const MAX_HISTORY_MESSAGES = 8
 const MAX_QUESTION_CHARS = 4000
 const RATE_LIMIT_WINDOW_MS = 60_000
 const RATE_LIMIT_MAX_REQUESTS = 20
 
 const rateLimitStore = new Map()
+
+const STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'how',
+  'in', 'is', 'it', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'what', 'with',
+])
+
+function extractQueryTerms(query) {
+  return Array.from(new Set(
+    query
+      .toLowerCase()
+      .split(/[^a-z0-9_+#.-]+/i)
+      .map((word) => word.trim())
+      .filter((word) => word.length >= 2 && !STOP_WORDS.has(word)),
+  ))
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function termForms(term) {
+  if (term.endsWith('y') && term.length > 2) {
+    return [term, `${term.slice(0, -1)}ies`]
+  }
+  if (term.endsWith('s')) return [term]
+  return [term, `${term}s`]
+}
+
+function countMatchedTerms(text, terms) {
+  return terms.reduce((count, term) => {
+    const pattern = termForms(term).map(escapeRegExp).join('|')
+    return new RegExp(`\\b(?:${pattern})\\b`, 'i').test(text || '')
+      ? count + 1
+      : count
+  }, 0)
+}
+
+function scoreChunk(chunk, doc, terms) {
+  const searchableText = [
+    chunk.content || '',
+    doc.title || '',
+    doc.summary || '',
+    ...(Array.isArray(doc.tags) ? doc.tags : []),
+  ].join(' ')
+  const matchedTerms = countMatchedTerms(searchableText, terms)
+  const keywordCoverage = terms.length > 0 ? matchedTerms / terms.length : 0
+  const keywordOnlyMatch = chunk.keywordMatch && matchedTerms === terms.length
+  const semanticScore = keywordOnlyMatch
+    ? KEYWORD_SEMANTIC_THRESHOLD
+    : Number(chunk.similarity) || 0
+  const hasKeywordSupport = keywordOnlyMatch || (
+    terms.length === 1
+      ? matchedTerms === 1 && semanticScore >= KEYWORD_SEMANTIC_THRESHOLD
+      : terms.length > 1 && keywordCoverage >= 0.5 && semanticScore >= KEYWORD_SEMANTIC_THRESHOLD
+  )
+  const isRelevant = hasKeywordSupport || (
+    matchedTerms === 0 && semanticScore >= PURE_SEMANTIC_THRESHOLD
+  )
+
+  return {
+    isRelevant,
+    score: Math.min(
+      0.99,
+      semanticScore + keywordCoverage * 0.12 + (keywordCoverage === 1 ? 0.05 : 0),
+    ),
+  }
+}
 
 function checkRateLimit(userId) {
   const now = Date.now()
@@ -138,14 +207,42 @@ export async function handleChatTurn({
 
   if (rpcError) throw rpcError
 
-  const chunks = matchedChunks || []
+  let chunks = matchedChunks || []
+  const queryTerms = extractQueryTerms(question)
+
+  // Recover exact matches that can fall outside the vector top-N window.
+  if (queryTerms.length > 0) {
+    const safeTerms = queryTerms
+      .map((term) => term.replace(/[,()%_\\]/g, '').trim())
+      .filter((term) => term.length >= 2)
+      .slice(0, 5)
+
+    if (safeTerms.length > 0) {
+      const { data: keywordChunks, error: keywordError } = await supabaseAdmin
+        .from('chunks')
+        .select('document_id, content')
+        .eq('user_id', userId)
+        .or(safeTerms.map((term) => `content.ilike.%${term}%`).join(','))
+        .limit(40)
+
+      if (keywordError) throw keywordError
+      const existing = new Set(chunks.map((chunk) => `${chunk.document_id}:${chunk.content}`))
+      chunks = [
+        ...chunks,
+        ...(keywordChunks || [])
+          .filter((chunk) => !existing.has(`${chunk.document_id}:${chunk.content}`))
+          .map((chunk) => ({ ...chunk, similarity: 0, keywordMatch: true })),
+      ]
+    }
+  }
+
   const docIds = Array.from(new Set(chunks.map((c) => c.document_id)))
 
   let docsById = new Map()
   if (docIds.length > 0) {
     const { data: docs, error: docsError } = await supabaseAdmin
       .from('documents')
-      .select('id, title, type')
+      .select('id, title, type, summary, tags')
       .eq('user_id', userId)
       .in('id', docIds)
 
@@ -153,25 +250,31 @@ export async function handleChatTurn({
     docsById = new Map((docs || []).map((d) => [d.id, d]))
   }
 
-  const contextBlocks = chunks
-    .map((chunk, index) => {
+  const relevantChunks = chunks
+    .map((chunk) => {
       const doc = docsById.get(chunk.document_id)
       if (!doc) return null
-      return `[Source ${index + 1}: "${doc.title}" (${doc.type})]\n${chunk.content}`
+      const relevance = scoreChunk(chunk, doc, queryTerms)
+      return relevance.isRelevant ? { ...chunk, relevanceScore: relevance.score } : null
     })
     .filter(Boolean)
 
+  const contextBlocks = relevantChunks.map((chunk, index) => {
+    const doc = docsById.get(chunk.document_id)
+    return `[Source ${index + 1}: "${doc.title}" (${doc.type})]\n${chunk.content}`
+  })
+
   const sourceMap = new Map()
-  for (const chunk of chunks) {
+  for (const chunk of relevantChunks) {
     const doc = docsById.get(chunk.document_id)
     if (!doc) continue
     const existing = sourceMap.get(doc.id)
-    if (!existing || chunk.similarity > existing.similarity) {
+    if (!existing || chunk.relevanceScore > existing.similarity) {
       sourceMap.set(doc.id, {
         id: doc.id,
         title: doc.title,
         type: doc.type,
-        similarity: chunk.similarity,
+        similarity: Number(chunk.relevanceScore.toFixed(4)),
       })
     }
   }

@@ -97,16 +97,17 @@ function buildCleanSnippet(rawText, phrase, terms, maxLength = 280) {
   }
 
   let start = 0
-  if (matchIndex > 60) {
-    start = Math.max(0, matchIndex - 60)
-    // Snap forward to the next space so we don't start mid-word
-    const nextSpace = cleaned.indexOf(' ', start)
-    if (nextSpace !== -1 && nextSpace < matchIndex) {
-      start = nextSpace + 1
+  if (matchIndex > 0) {
+    const sentenceEnd = cleaned.lastIndexOf('. ', matchIndex)
+    if (sentenceEnd !== -1 && matchIndex - (sentenceEnd + 2) <= 140) {
+      start = sentenceEnd + 2
+    } else if (matchIndex > 60) {
+      start = Math.max(0, matchIndex - 60)
+      const nextSpace = cleaned.indexOf(' ', start)
+      if (nextSpace !== -1 && nextSpace < matchIndex) {
+        start = nextSpace + 1
+      }
     }
-  } else if (cleaned.length > maxLength) {
-    // Even if match is near start, avoid mid-word fragment at index 0 if first word looks cut
-    start = 0
   }
 
   let end = Math.min(cleaned.length, start + maxLength)

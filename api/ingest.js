@@ -105,7 +105,12 @@ function chunkText(text, chunkSize = CHUNK_SIZE, overlap = CHUNK_OVERLAP) {
     if (slice) chunks.push(slice)
 
     if (end >= normalized.length) break
-    start = Math.max(end - overlap, start + 1)
+    let nextStart = Math.max(end - overlap, start + 1)
+    const nextSpace = normalized.indexOf(' ', nextStart)
+    if (nextSpace !== -1 && nextSpace < end) {
+      nextStart = nextSpace + 1
+    }
+    start = nextStart
   }
 
   return chunks

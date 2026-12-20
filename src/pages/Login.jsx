@@ -94,11 +94,14 @@ export default function Login() {
     } else if (mode === MODES.SIGN_UP) {
       const data = await signUpWithEmail(email, password)
       if (data) {
-        setSuccessMessage(
-          data.session
-            ? 'Account created successfully.'
-            : 'Account created. Check your email to confirm your account.',
-        )
+        if (data.session) {
+          setSuccessMessage('Account created. Signing you in…')
+        } else {
+          // When Supabase email confirmation is disabled, signUp normally
+          // returns a session. This fallback keeps the experience direct if
+          // the project returns the account without one.
+          await signInWithEmail(email, password)
+        }
       }
     } else if (await updatePassword(password)) {
       setSuccessMessage('Password updated successfully. You can now sign in.')

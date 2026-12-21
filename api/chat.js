@@ -115,29 +115,14 @@ const SYSTEM_INSTRUCTION = [
   'Be concise, clear, and helpful. When referencing information, mention the relevant source title when helpful.',
 ].join(' ')
 
-async function generateConversationTitle(ai, question, answer) {
-  try {
-    const prompt = [
-      'Generate a concise conversation title (maximum 6 words, no quotes, no punctuation at the end) summarizing this exchange:',
-      `User: ${question.slice(0, 400)}`,
-      `Assistant: ${answer.slice(0, 400)}`,
-    ].join('\n')
-
-    const res = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
-      contents: prompt,
-    })
-
-    const raw = (res.text || '')
-      .replace(/^["'`]+|["'`]+$/g, '')
-      .replace(/[.!?]+$/g, '')
-      .trim()
-
-    const words = raw.split(/\s+/).filter(Boolean).slice(0, 6)
-    return words.length > 0 ? words.join(' ') : question.split(/\s+/).slice(0, 6).join(' ')
-  } catch {
-    return question.split(/\s+/).slice(0, 6).join(' ') || 'New chat'
-  }
+function generateConversationTitle(question) {
+  const words = question
+    .replace(/[.!?]+$/g, '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 6)
+  return words.join(' ') || 'New chat'
 }
 
 export async function handleChatTurn({
@@ -204,45 +189,40 @@ export async function handleChatTurn({
     throw new Error('Failed to generate embedding for the question.')
   }
 
-  const { data: matchedChunks, error: rpcError } = await supabaseAdmin.rpc(
-    'match_chunks',
-    {
+  const queryTerms = extractQueryTerms(question)
+  const safeTerms = queryTerms
+    .map((term) => term.replace(/[,()%_\\]/g, '').trim())
+    .filter((term) => term.length >= 2)
+    .slice(0, 5)
+
+  // Vector and exact-match retrieval are independent once the embedding exists.
+  const [vectorResult, keywordResult] = await Promise.all([
+    supabaseAdmin.rpc('match_chunks', {
       query_embedding: queryEmbedding,
       match_count: MATCH_COUNT,
       p_user_id: userId,
-    },
-  )
+    }),
+    safeTerms.length > 0
+      ? supabaseAdmin
+          .from('chunks')
+          .select('document_id, content')
+          .eq('user_id', userId)
+          .or(safeTerms.map((term) => `content.ilike.%${term}%`).join(','))
+          .limit(40)
+      : Promise.resolve({ data: [], error: null }),
+  ])
 
-  if (rpcError) throw rpcError
+  if (vectorResult.error) throw vectorResult.error
+  if (keywordResult.error) throw keywordResult.error
 
-  let chunks = matchedChunks || []
-  const queryTerms = extractQueryTerms(question)
-
-  // Recover exact matches that can fall outside the vector top-N window.
-  if (queryTerms.length > 0) {
-    const safeTerms = queryTerms
-      .map((term) => term.replace(/[,()%_\\]/g, '').trim())
-      .filter((term) => term.length >= 2)
-      .slice(0, 5)
-
-    if (safeTerms.length > 0) {
-      const { data: keywordChunks, error: keywordError } = await supabaseAdmin
-        .from('chunks')
-        .select('document_id, content')
-        .eq('user_id', userId)
-        .or(safeTerms.map((term) => `content.ilike.%${term}%`).join(','))
-        .limit(40)
-
-      if (keywordError) throw keywordError
-      const existing = new Set(chunks.map((chunk) => `${chunk.document_id}:${chunk.content}`))
-      chunks = [
-        ...chunks,
-        ...(keywordChunks || [])
-          .filter((chunk) => !existing.has(`${chunk.document_id}:${chunk.content}`))
-          .map((chunk) => ({ ...chunk, similarity: 0, keywordMatch: true })),
-      ]
-    }
-  }
+  let chunks = vectorResult.data || []
+  const existing = new Set(chunks.map((chunk) => `${chunk.document_id}:${chunk.content}`))
+  chunks = [
+    ...chunks,
+    ...(keywordResult.data || [])
+      .filter((chunk) => !existing.has(`${chunk.document_id}:${chunk.content}`))
+      .map((chunk) => ({ ...chunk, similarity: 0, keywordMatch: true })),
+  ]
 
   const docIds = Array.from(new Set(chunks.map((c) => c.document_id)))
 
@@ -342,37 +322,40 @@ export async function handleChatTurn({
   const answerClaimsNoContext = /(?:not in your saved knowledge base|does not contain information to answer)/i.test(answer)
   const finalSources = contextBlocks.length > 0 && !answerClaimsNoContext ? sources : []
 
-  const { data: userMessage, error: userInsertError } = await supabaseAdmin
-    .from('chat_messages')
-    .insert({
-      conversation_id: conversation.id,
-      user_id: userId,
-      role: 'user',
-      content: question,
-      sources: [],
-    })
-    .select()
-    .single()
+  const [userResult, assistantResult] = await Promise.all([
+    supabaseAdmin
+      .from('chat_messages')
+      .insert({
+        conversation_id: conversation.id,
+        user_id: userId,
+        role: 'user',
+        content: question,
+        sources: [],
+      })
+      .select()
+      .single(),
+    supabaseAdmin
+      .from('chat_messages')
+      .insert({
+        conversation_id: conversation.id,
+        user_id: userId,
+        role: 'assistant',
+        content: answer,
+        sources: finalSources,
+      })
+      .select()
+      .single(),
+  ])
 
-  if (userInsertError) throw userInsertError
+  if (userResult.error) throw userResult.error
+  if (assistantResult.error) throw assistantResult.error
 
-  const { data: assistantMessage, error: assistantInsertError } = await supabaseAdmin
-    .from('chat_messages')
-    .insert({
-      conversation_id: conversation.id,
-      user_id: userId,
-      role: 'assistant',
-      content: answer,
-      sources: finalSources,
-    })
-    .select()
-    .single()
-
-  if (assistantInsertError) throw assistantInsertError
+  const userMessage = userResult.data
+  const assistantMessage = assistantResult.data
 
   let nextTitle = conversation.title
   if (isFirstExchange && conversation.title === 'New chat') {
-    nextTitle = await generateConversationTitle(ai, question, answer)
+    nextTitle = generateConversationTitle(question)
   }
 
   const { data: updatedConversation, error: updateConvError } = await supabaseAdmin

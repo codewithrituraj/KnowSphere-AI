@@ -61,11 +61,14 @@ function scoreChunk(chunk, doc, terms) {
   ].join(' ')
   const matchedTerms = countMatchedTerms(searchableText, terms)
   const keywordCoverage = terms.length > 0 ? matchedTerms / terms.length : 0
-  const keywordOnlyMatch = chunk.keywordMatch && matchedTerms === terms.length
-  const semanticScore = keywordOnlyMatch
+  // An exact keyword match is strong evidence even when the embedding rank is
+  // low. This is important when the same chunk already exists in the vector
+  // top-N results and therefore was not marked as `keywordMatch` during merge.
+  const exactKeywordMatch = terms.length > 0 && matchedTerms === terms.length
+  const semanticScore = exactKeywordMatch
     ? KEYWORD_SEMANTIC_THRESHOLD
     : Number(chunk.similarity) || 0
-  const hasKeywordSupport = keywordOnlyMatch || (
+  const hasKeywordSupport = exactKeywordMatch || (
     terms.length === 1
       ? matchedTerms === 1 && semanticScore >= KEYWORD_SEMANTIC_THRESHOLD
       : terms.length > 1 && keywordCoverage >= 0.5 && semanticScore >= KEYWORD_SEMANTIC_THRESHOLD

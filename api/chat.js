@@ -118,6 +118,36 @@ const SYSTEM_INSTRUCTION = [
   'Be concise, clear, and helpful. When referencing information, mention the relevant source title when helpful.',
 ].join(' ')
 
+async function generateGroqAnswer(apiKey, prompt) {
+  if (!apiKey) return null
+
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+      messages: [
+        { role: 'system', content: SYSTEM_INSTRUCTION },
+        { role: 'user', content: prompt },
+      ],
+      temperature: 0.2,
+    }),
+  })
+
+  if (!response.ok) {
+    const errorBody = await response.text()
+    const error = new Error(`Groq request failed (${response.status}): ${errorBody}`)
+    error.statusCode = response.status
+    throw error
+  }
+
+  const data = await response.json()
+  return data.choices?.[0]?.message?.content?.trim() || null
+}
+
 function generateConversationTitle(question) {
   const words = question
     .replace(/[.!?]+$/g, '')
@@ -131,6 +161,7 @@ function generateConversationTitle(question) {
 export async function handleChatTurn({
   supabaseAdmin,
   ai,
+  groqApiKey,
   userId,
   question,
   conversationId,
@@ -310,17 +341,27 @@ export async function handleChatTurn({
     question,
   ].join('\n')
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-3.5-flash-lite',
-    contents: prompt,
-    config: {
-      systemInstruction: SYSTEM_INSTRUCTION,
-    },
-  })
+  let answer
+  if (groqApiKey) {
+    try {
+      answer = await generateGroqAnswer(groqApiKey, prompt)
+    } catch (groqError) {
+      console.warn('[chat] Groq failed; falling back to Gemini:', groqError.message)
+    }
+  }
 
-  const answer =
-    response.text?.trim() ||
-    "I couldn't find an answer to that in your saved knowledge base."
+  if (!answer) {
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: prompt,
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+      },
+    })
+    answer = response.text?.trim()
+  }
+
+  answer ||= "I couldn't find an answer to that in your saved knowledge base."
 
   const answerClaimsNoContext = /(?:not in your saved knowledge base|does not contain information to answer)/i.test(answer)
   const finalSources = contextBlocks.length > 0 && !answerClaimsNoContext ? sources : []
@@ -392,8 +433,9 @@ export default async function handler(req, res) {
 
   let supabaseAdmin
   let ai
+  let groqApiKey
   try {
-    ;({ supabaseAdmin, ai } = getServerClients())
+    ;({ supabaseAdmin, ai, groqApiKey } = getServerClients())
   } catch (err) {
     return res.status(500).json({ error: err.message })
   }
@@ -431,6 +473,7 @@ export default async function handler(req, res) {
     const result = await handleChatTurn({
       supabaseAdmin,
       ai,
+      groqApiKey,
       userId: user.id,
       question,
       conversationId: conversationId || null,

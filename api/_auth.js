@@ -5,6 +5,7 @@ export function getServerClients() {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   const geminiApiKey = process.env.GEMINI_API_KEY
+  const groqApiKey = process.env.GROQ_API_KEY
 
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error('Missing Supabase server environment variables.')
@@ -18,7 +19,7 @@ export function getServerClients() {
   })
   const ai = new GoogleGenAI({ apiKey: geminiApiKey })
 
-  return { supabaseAdmin, ai }
+  return { supabaseAdmin, ai, groqApiKey }
 }
 
 export async function authenticateRequest(req, supabaseAdmin) {
@@ -70,7 +71,7 @@ export function formatProviderError(error, fallback = 'The AI service could not 
   const status = getProviderErrorStatus(error)
 
   if (status === 429 || /\b429\b|quota|rate limit|resource exhausted/i.test(message || '')) {
-    return 'The AI service is temporarily rate-limited or out of quota. Check the Gemini API quota/key in Vercel, then try again.'
+    return 'The AI service is temporarily rate-limited or out of quota. Check your provider API quota and key in Vercel, then try again.'
   }
 
   return message && !message.trim().startsWith('{') ? message : fallback

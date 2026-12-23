@@ -17,7 +17,7 @@ AI-Based Personal Knowledge Management and Smart Search Assistant.
 - **Frontend:** React + Vite (JavaScript), Tailwind CSS, React Router, Lucide Icons, Supabase JS Client
 - **Backend:** Vercel Serverless Functions (`/api`, Node.js)
 - **Database & Storage:** Supabase (Postgres + `pgvector` + Row Level Security + Private Storage)
-- **AI:** Google Gemini API (`@google/genai`)
+- **AI:** Google Gemini API (`@google/genai`) for embeddings and fallback generation; Groq for fast primary chat generation
 
 ## Project Structure
 
@@ -46,7 +46,17 @@ knowsphere-ai/
 └── vercel.json           # Vercel SPA & API routing configuration
 ```
 
-## Setup Steps
+## Usage
+
+After completing the setup below, use the web application to:
+
+- Add notes, links, and PDF documents to your private library.
+- Search your saved knowledge semantically and by keyword.
+- Ask grounded questions in Chat and inspect the source documents used for each answer.
+
+For a quick local health check, open `http://localhost:3001/api/health` while the development server is running.
+
+## Setup
 
 1. **Install dependencies**
 
@@ -73,6 +83,8 @@ knowsphere-ai/
    - `VITE_SUPABASE_ANON_KEY` — Public Supabase anon key (frontend only)
    - `SUPABASE_SERVICE_ROLE_KEY` — **Server-only** Supabase service role key (only used in `/api`)
    - `GEMINI_API_KEY` — **Server-only** Google Gemini API key (only used in `/api`)
+   - `GROQ_API_KEY` — **Server-only** Groq API key for fast primary chat generation (only used in `/api`)
+   - `GROQ_MODEL` — Optional Groq chat model override; defaults to `llama-3.3-70b-versatile`
 
 4. **Run locally (Frontend + `/api` functions together)**
 
@@ -87,16 +99,23 @@ knowsphere-ai/
    ```bash
    npm run build
    npm run lint
+   npm test
    ```
 
 ## Deploying to Vercel
 
 1. Push your repository to GitHub/GitLab/Bitbucket and import it in the Vercel Dashboard (framework preset: **Vite**).
-2. Add all four environment variables in **Project Settings → Environment Variables**:
+2. Add all required environment variables in **Project Settings → Environment Variables**:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `GEMINI_API_KEY`
+   - `GROQ_API_KEY`
+   - Optional: `GROQ_MODEL`
 3. Deploy and copy your production URL (e.g. `https://your-app.vercel.app`).
 4. In Supabase **Authentication → URL Configuration**, set Site URL / add `https://your-app.vercel.app/**` (and `https://your-app.vercel.app/dashboard`) to **Redirect URLs**.
 5. In Google Cloud Console (**APIs & Services → Credentials → OAuth 2.0 Client ID**), ensure your Supabase callback URL (`https://<project-ref>.supabase.co/auth/v1/callback`) is in **Authorized redirect URIs** and your Vercel domain is in **Authorized JavaScript origins**.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

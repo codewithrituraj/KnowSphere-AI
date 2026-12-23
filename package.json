@@ -2,13 +2,18 @@
   "name": "knowsphere-ai",
   "private": true,
   "version": "0.0.0",
+  "description": "AI-powered personal knowledge management and semantic search assistant.",
+  "author": "Rituraj Sanjay",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev-all.js",
+    "start": "node scripts/dev-all.js",
     "dev:client": "vite",
     "dev:api": "node --env-file-if-exists=.env.local scripts/dev-api.js",
     "build": "vite build",
     "lint": "oxlint",
+    "test": "node --test tests",
     "preview": "vite preview"
   },
   "dependencies": {
